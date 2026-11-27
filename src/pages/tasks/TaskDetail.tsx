@@ -39,7 +39,7 @@ export default function TaskDetail() {
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ["task", id] });
-    await queryClient.invalidateQueries({ queryKey: ["tasks", workspace.campaignId] });
+    await queryClient.invalidateQueries({ queryKey: ["tasks"] });
   };
 
   const transitionMutation = useMutation({

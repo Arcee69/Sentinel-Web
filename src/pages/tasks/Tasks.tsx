@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { ClipboardList } from "lucide-react";
+import CampaignSelect from "../../components/CampaignSelect";
 import PageHeader from "../../components/PageHeader";
 import { TaskRow } from "../../components/TaskCard";
 import { EmptyState, ErrorState, Skeleton } from "../../components/ui/States";
+import { ALL_CAMPAIGNS, useCampaignScope } from "../../hooks/useCampaignScope";
 import { useTasks } from "../../hooks/useTasks";
 import { TASK_STATUSES } from "../../lib/constants";
 import { cn } from "../../lib/format";
@@ -17,7 +19,10 @@ export default function Tasks() {
   const [filter, setFilter] = useState<Filter>("All");
   const tasksQuery = useTasks();
 
-  const tasks = tasksQuery.data ?? [];
+  const scope = useCampaignScope(tasksQuery);
+
+  const allTasks = tasksQuery.data ?? [];
+  const tasks = allTasks.filter(scope.inScope);
   const visible = filter === "All" ? tasks : tasks.filter((t) => t.status === filter);
 
   const countFor = (value: Filter) =>
@@ -26,6 +31,19 @@ export default function Tasks() {
   return (
     <>
       <PageHeader eyebrow="Assigned to you" title="Tasks" />
+
+      {scope.multi && (
+        <div className="bg-surface px-4 pt-3">
+          <CampaignSelect
+            scope={scope}
+            countFor={(campaignId) =>
+              campaignId === ALL_CAMPAIGNS
+                ? allTasks.length
+                : allTasks.filter((t) => t.campaignId === campaignId).length
+            }
+          />
+        </div>
+      )}
 
       <div className="no-scrollbar flex gap-2 overflow-x-auto border-b border-border bg-surface px-4 py-3">
         {FILTERS.map((value) => (
@@ -65,7 +83,13 @@ export default function Tasks() {
         {tasksQuery.isSuccess && visible.length === 0 && (
           <EmptyState
             icon={<ClipboardList className="size-7" />}
-            title={filter === "All" ? "No tasks yet" : `Nothing ${filter.toLowerCase()}`}
+            title={
+              filter === "All"
+                ? scope.selectedCampaign
+                  ? `No tasks in ${scope.selectedCampaign.name}`
+                  : "No tasks yet"
+                : `Nothing ${filter.toLowerCase()}`
+            }
             message={
               filter === "All"
                 ? "Tasks assigned by your administrator will appear here."
@@ -74,8 +98,21 @@ export default function Tasks() {
           />
         )}
 
+        {tasksQuery.failedCampaigns.length > 0 && (
+          <p className="rounded-sm border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            Couldn't load tasks for {tasksQuery.failedCampaigns.map((c) => c.name).join(", ")}.{" "}
+            <button
+              type="button"
+              onClick={() => void tasksQuery.refetch()}
+              className="font-bold underline"
+            >
+              Retry
+            </button>
+          </p>
+        )}
+
         {visible.map((task) => (
-          <TaskRow key={task.id} task={task} />
+          <TaskRow key={task.id} task={task} showCampaign={scope.showCampaign} />
         ))}
       </div>
     </>

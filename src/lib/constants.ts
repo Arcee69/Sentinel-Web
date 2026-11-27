@@ -200,14 +200,18 @@ export const TASK_STATUS_LABEL: Record<string, TaskStatus> = {
 };
 
 export const PRIORITY_LABEL: Record<string, TaskPriority> = {
+  urgent: "Urgent",
   high: "High",
+  normal: "Normal",
   medium: "Medium",
   low: "Low",
 };
 
 /** Tailwind classes keyed by enum, so badges stay consistent across screens. */
 export const PRIORITY_STYLES: Record<TaskPriority, string> = {
+  Urgent: "bg-destructive text-destructive-foreground",
   High: "bg-primary text-primary-foreground",
+  Normal: "bg-warning/15 text-warning border border-warning/30",
   Medium: "bg-warning/15 text-warning border border-warning/30",
   Low: "bg-muted text-muted-foreground border border-border",
 };
@@ -249,4 +253,6 @@ export const STORAGE_KEYS = {
   theme: "sentinel.theme",
   installDismissed: "sentinel.install-dismissed",
   places: "sentinel.places",
+  campaignFilter: "sentinel.campaign-filter",
+  lastPollingUnit: "sentinel.last-polling-unit",
 };

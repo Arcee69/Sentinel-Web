@@ -51,6 +51,12 @@ normalised to `ApiError` in [`errors.ts`](src/services/errors.ts).
   ([`resolveWorkspace`](src/services/agentService.ts)). Context is re-read
   whenever the API is reachable; the stored snapshot keeps the app usable
   offline. A 401 clears the session and returns to `/login?expired=1`.
+- **Campaigns.** `VITE_PRIMARY_CAMPAIGN_ID` names the production campaign; when
+  the agent is a member of it, it becomes the working campaign over any
+  remembered one. Tasks load from every campaign the agent holds an active
+  assignment in, and a dropdown on Home and Tasks filters them by campaign.
+  Geographic tasks (`assignment_id: null`) file under the agent's assignment in
+  the task's campaign.
 - **Mapping.** [`agentService.ts`](src/services/agentService.ts) is the only file
   that knows API shapes. It turns snake_case records and enum codes into the
   display types in [`types.ts`](src/lib/types.ts); label↔code tables live in
@@ -61,8 +67,8 @@ normalised to `ApiError` in [`errors.ts`](src/services/errors.ts).
 | Home | `/auth/context`, `/campaigns/{c}/tasks`, `/campaigns/{c}/notifications`, `/staff-notifications/{n}/read` |
 | Tasks | `/campaigns/{c}/tasks`, `/tasks/{t}`, `/tasks/{t}/start`, `/tasks/{t}/complete` (with `expected_revision`) |
 | Task report | `POST /campaigns/{c}/field-reports` (`activity_type: task_note`), then `/media/uploads` |
-| Election | `/campaigns/{c}/polling-reports`, `/campaigns/{c}/polling-places?code=`, `POST /polling-places/{p}/reports` (+ `Idempotency-Key`), `/polling-occasions` when a code matches several elections |
-| Incidents | `/campaigns/{c}/incidents` GET/POST, then `/media/uploads` |
+| Election | `/geography-versions/{g}/units?parent_id=` (polling unit picker, one level at a time from the agent's home unit), `/campaigns/{c}/polling-reports`, `/campaigns/{c}/polling-places?code=`, `POST /polling-places/{p}/reports` (+ `Idempotency-Key`), `/polling-occasions` when a code matches several elections |
+| Incidents | `/geography-versions/{g}/units?parent_id=` (same polling unit picker as Election), `/campaigns/{c}/incidents` GET/POST, then `/media/uploads` |
 | Profile | context snapshot, `PATCH /auth/notification-preferences`, `/auth/logout` |
 | Password | `/auth/password/forgot`, `/auth/password/reset` (link lands on `/reset-password?token=&email=`) |
 | Presence | `POST /assignments/{a}/heartbeat` every 5 minutes while visible and online |

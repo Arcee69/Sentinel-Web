@@ -55,11 +55,15 @@ export interface ApiAssignment {
   ends_at: string | null;
 }
 
+export type GeographicUnitKind = "country" | "state" | "lga" | "ward" | "polling_unit";
+
 export interface ApiGeographicUnit {
   id: string;
   name: string;
   official_code: string;
-  kind: string;
+  kind: GeographicUnitKind | string;
+  /** Present on `/geography-versions/{v}/units` records, not in context. */
+  parent_id?: string | null;
 }
 
 export interface ApiContextOrganization {
@@ -67,7 +71,13 @@ export interface ApiContextOrganization {
   membership: { id: string; role: string };
   campaigns: ApiCampaign[];
   assignments: ApiAssignment[];
-  agent_profile: { phone: string | null; status: string } | null;
+  agent_profile: {
+    phone: string | null;
+    status: string;
+    /** The geography the home unit belongs to. */
+    geography_version_id?: string;
+    home_geographic_unit_id?: string | null;
+  } | null;
   home_unit: ApiGeographicUnit | null;
   stats: {
     tasks_total: number;
@@ -88,11 +98,15 @@ export type ApiTaskStatus = "open" | "in_progress" | "completed" | "cancelled";
 export interface ApiTask {
   id: string;
   campaign_id: string;
-  assignment_id: string;
+  /**
+   * Null for a geographic task, which targets every agent whose active
+   * assignment overlaps `geographic_unit_id` rather than one assignment.
+   */
+  assignment_id: string | null;
   geographic_unit_id: string | null;
   title: string;
   instructions: string | null;
-  priority: "high" | "medium" | "low";
+  priority: "urgent" | "high" | "normal" | "medium" | "low";
   category: "opinion_poll" | "election_report" | "incident_report" | null;
   subject: string | null;
   target_count: number | null;
@@ -196,6 +210,26 @@ export interface Agent {
   notificationPreferences: NotificationPreferences;
 }
 
+/** A campaign the agent holds an active assignment in. */
+export interface WorkspaceCampaign {
+  id: string;
+  name: string;
+  /** The agent's active assignment there; absent on older saved sessions. */
+  assignmentId?: string | null;
+  /** The campaign's geography, whose units its polling places use. */
+  geographyVersionId?: string;
+}
+
+/** Where the agent is based, used to start the polling unit picker. */
+export interface HomeUnit {
+  id: string;
+  name: string;
+  code: string;
+  kind: string;
+  /** Null when the API didn't say; then it can't be matched to a campaign. */
+  geographyVersionId: string | null;
+}
+
 /** The organization, campaign and assignment the agent is working under. */
 export interface Workspace {
   organizationId: string;
@@ -207,6 +241,14 @@ export interface Workspace {
   assignmentId: string | null;
   /** Geographic unit names known from context, keyed by unit ID. */
   unitNames: Record<string, string>;
+  /**
+   * Every campaign the agent has tasks under, the working campaign first.
+   * Missing on sessions saved before multi-campaign support; read it through
+   * `workspaceCampaigns()`.
+   */
+  campaigns?: WorkspaceCampaign[];
+  /** Missing on older saved sessions until context is re-read. */
+  homeUnit?: HomeUnit | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -215,7 +257,7 @@ export interface Workspace {
 
 export type TaskCategory = "Opinion Poll" | "Election Report" | "Incident Report";
 
-export type TaskPriority = "High" | "Medium" | "Low";
+export type TaskPriority = "Urgent" | "High" | "Normal" | "Medium" | "Low";
 
 export type TaskStatus = "Pending" | "In Progress" | "Completed" | "Cancelled";
 
@@ -237,7 +279,14 @@ export interface Task {
   instructions: string | null;
   /** Optional numeric goal, e.g. 200 voters polled. */
   target: number | null;
-  assignmentId: string;
+  /**
+   * The assignment reports against this task are filed under: the task's own,
+   * or for a geographic task the agent's assignment in its campaign.
+   */
+  assignmentId: string | null;
+  /** The campaign the task belongs to; reports filed against it go here. */
+  campaignId: string;
+  campaignName: string;
   /** Optimistic-concurrency token; sent back on start/complete. */
   revision: number;
 }

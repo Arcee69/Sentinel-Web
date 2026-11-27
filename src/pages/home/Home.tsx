@@ -1,10 +1,12 @@
 import { Link } from "react-router-dom";
 import { ClipboardList, FileText, MapPin, TriangleAlert, Vote } from "lucide-react";
+import CampaignSelect from "../../components/CampaignSelect";
 import NoticeBoard from "../../components/NoticeBoard";
 import ProgressRing from "../../components/ProgressRing";
 import { FeaturedTaskCard, TaskRow } from "../../components/TaskCard";
 import { EmptyState, ErrorState, Skeleton } from "../../components/ui/States";
 import { useAgent } from "../../context/auth";
+import { ALL_CAMPAIGNS, useCampaignScope } from "../../hooks/useCampaignScope";
 import { useTasks } from "../../hooks/useTasks";
 import { greeting } from "../../lib/format";
 import { isActionable } from "../../lib/tasks";
@@ -14,6 +16,7 @@ import type { Task } from "../../lib/types";
 export default function Home() {
   const agent = useAgent();
   const tasksQuery = useTasks();
+  const scope = useCampaignScope(tasksQuery);
 
   // Cancelled work drops out of the quota entirely.
   const tasks = (tasksQuery.data ?? []).filter((t) => t.status !== "Cancelled");
@@ -21,10 +24,16 @@ export default function Home() {
   const completed = tasks.length - open.length;
   const quota = tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
 
+  const shown = open.filter(scope.inScope);
+  const openIn = (campaignId: string) =>
+    campaignId === ALL_CAMPAIGNS
+      ? open.length
+      : open.filter((t) => t.campaignId === campaignId).length;
+
   // The task to push: whatever is already underway, else the most urgent.
   const featured: Task | undefined =
-    open.find((t) => t.status === "In Progress") ?? open[0];
-  const rest = open.filter((t) => t.id !== featured?.id);
+    shown.find((t) => t.status === "In Progress") ?? shown[0];
+  const rest = shown.filter((t) => t.id !== featured?.id);
 
   return (
     <>
@@ -67,7 +76,7 @@ export default function Home() {
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-2 font-mono">
-          <Tile icon={<MapPin className="size-2.5" />} label="Sector" value={agent.sector} />
+          <Tile icon={<MapPin className="size-2.5" />} label="Location" value={agent.sector} />
           <Tile
             icon={<ClipboardList className="size-2.5" />}
             label="Open"
@@ -118,6 +127,21 @@ export default function Home() {
           </Link>
         </div>
 
+        <CampaignSelect scope={scope} countFor={openIn} />
+
+        {tasksQuery.failedCampaigns.length > 0 && (
+          <p className="rounded-sm border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            Couldn't load tasks for {tasksQuery.failedCampaigns.map((c) => c.name).join(", ")}.{" "}
+            <button
+              type="button"
+              onClick={() => void tasksQuery.refetch()}
+              className="font-bold underline"
+            >
+              Retry
+            </button>
+          </p>
+        )}
+
         {tasksQuery.isPending && (
           <div className="space-y-3">
             <Skeleton className="h-56 w-full" />
@@ -136,14 +160,18 @@ export default function Home() {
         {tasksQuery.isSuccess && !featured && (
           <EmptyState
             icon={<ClipboardList className="size-7" />}
-            title="No open tasks"
-            message="Everything assigned to you is done. New tasks appear here as soon as your administrator assigns them."
+            title={scope.selectedCampaign ? `No open tasks in ${scope.selectedCampaign.name}` : "No open tasks"}
+            message={
+              scope.selectedCampaign
+                ? "Everything in this campaign is done. Switch campaigns to see your other tasks."
+                : "Everything assigned to you is done. New tasks appear here as soon as your administrator assigns them."
+            }
           />
         )}
 
-        {featured && <FeaturedTaskCard task={featured} />}
+        {featured && <FeaturedTaskCard task={featured} showCampaign={scope.showCampaign} />}
         {rest.map((task) => (
-          <TaskRow key={task.id} task={task} />
+          <TaskRow key={task.id} task={task} showCampaign={scope.showCampaign} />
         ))}
       </div>
 

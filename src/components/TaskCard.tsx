@@ -6,10 +6,16 @@ import { cn, dueStamp } from "../lib/format";
 import { isTaskOverdue } from "../lib/tasks";
 import type { Task } from "../lib/types";
 
+interface CardProps {
+  task: Task;
+  /** Name the task's campaign, for lists that mix campaigns. */
+  showCampaign?: boolean;
+}
+
 /**
  * Full-bleed card for the task an agent should act on next.
  */
-export function FeaturedTaskCard({ task }: { task: Task }) {
+export function FeaturedTaskCard({ task, showCampaign }: CardProps) {
   const overdue = isTaskOverdue(task);
 
   return (
@@ -32,6 +38,11 @@ export function FeaturedTaskCard({ task }: { task: Task }) {
           </span>
         </div>
 
+        {showCampaign && (
+          <p className="mb-1 truncate font-mono text-[10px] font-bold uppercase tracking-widest text-primary">
+            {task.campaignName}
+          </p>
+        )}
         <h2 className="mb-1 font-display text-lg font-bold leading-tight">{task.title}</h2>
 
         <p className="mb-4 flex items-center gap-1 text-xs text-muted-foreground">
@@ -77,7 +88,7 @@ function Metric({
 }
 
 /** Compact row used in the task list and the home feed. */
-export function TaskRow({ task }: { task: Task }) {
+export function TaskRow({ task, showCampaign }: CardProps) {
   const overdue = isTaskOverdue(task);
 
   return (
@@ -101,6 +112,7 @@ export function TaskRow({ task }: { task: Task }) {
           <h3 className="truncate text-sm font-bold">{task.title}</h3>
         </div>
         <p className="truncate font-mono text-[10px] uppercase tracking-tight text-muted-foreground">
+          {showCampaign && <span className="font-bold text-primary">{task.campaignName} · </span>}
           {task.location}
           {task.dueAt && (
             <>

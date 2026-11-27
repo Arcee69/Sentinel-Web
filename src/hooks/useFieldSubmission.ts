@@ -63,7 +63,7 @@ export function useFieldSubmission({ kind, sentMessage, invalidate, onDone }: Op
       }
 
       await Promise.all(
-        [...invalidate, ["tasks", workspace.campaignId], ["task"]].map((queryKey) =>
+        [...invalidate, ["tasks"], ["task"]].map((queryKey) =>
           queryClient.invalidateQueries({ queryKey }),
         ),
       );

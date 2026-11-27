@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useFormik } from "formik";
 import * as Yup from "yup";
@@ -6,6 +6,7 @@ import { CloudOff, Crosshair, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import MediaPicker from "../../components/MediaPicker";
 import PageHeader from "../../components/PageHeader";
+import PollingUnitPicker from "../../components/PollingUnitPicker";
 import Button from "../../components/ui/Button";
 import { CheckboxField, SelectField, TextAreaField, TextField } from "../../components/ui/Field";
 import { useAgent, useWorkspace } from "../../context/auth";
@@ -28,7 +29,7 @@ const schema = Yup.object({
   severity: Yup.string().required("Set a severity"),
   unit: Yup.string()
     .trim()
-    .required("Enter the polling unit code")
+    .required("Select your polling unit")
     .min(3, "Enter the full polling unit code"),
   description: Yup.string()
     .trim()
@@ -54,11 +55,13 @@ export default function ReportIncident() {
     linkedTask?.subject && INCIDENT_SUBJECTS.includes(linkedTask.subject)
       ? linkedTask.subject
       : "";
+  // A task from another campaign files its incident there.
+  const campaignId = linkedTask?.campaignId ?? workspace.campaignId;
 
   const { mutation: submitMutation, progress } = useFieldSubmission({
     kind: "incident-report",
     sentMessage: "Incident reported — the command desk has it",
-    invalidate: [["incidents", workspace.campaignId]],
+    invalidate: [["incidents"]],
     onDone: () => navigate("/incidents", { replace: true }),
   });
 
@@ -75,7 +78,7 @@ export default function ReportIncident() {
       const draft: service.IncidentDraft = {
         clientSubmissionId: crypto.randomUUID(),
         occurredAt: new Date().toISOString(),
-        campaignId: workspace.campaignId,
+        campaignId,
         incidentType: SUBJECT_CODE[values.subject],
         severity: values.severity as IncidentSeverity,
         unitCode: values.unit.trim().toUpperCase(),
@@ -99,6 +102,22 @@ export default function ReportIncident() {
   useEffect(() => {
     if (taskSubject && subjectBlank) void setFieldValue("subject", taskSubject);
   }, [taskSubject, subjectBlank, setFieldValue]);
+
+  // Same picker as the election form, prefilled with the agent's unit. It
+  // needs the geography API, so offline the agent types the code instead.
+  const [typingCode, setTypingCode] = useState(false);
+  const geographyVersionId = service
+    .workspaceCampaigns(workspace)
+    .find((c) => c.id === campaignId)?.geographyVersionId;
+  const manualUnit = typingCode || !isOnline || !geographyVersionId;
+
+  const selectUnit = useCallback(
+    (unit: { official_code: string } | null) => {
+      void setFieldValue("unit", unit ? unit.official_code.trim().toUpperCase() : "");
+    },
+    [setFieldValue],
+  );
+  const unitError = formik.touched.unit ? formik.errors.unit : undefined;
 
   /** Attaches a GPS fix so the desk can dispatch to the right place. */
   const attachLocation = () => {
@@ -187,18 +206,49 @@ export default function ReportIncident() {
           )}
         </div>
 
-        <TextField
-          label="Polling unit code"
-          name="unit"
-          placeholder="e.g. DEMO-A-001"
-          autoCapitalize="characters"
-          hint={`Your sector: ${agent.sector}`}
-          value={formik.values.unit}
-          onChange={formik.handleChange}
-          onBlur={formik.handleBlur}
-          error={formik.touched.unit ? formik.errors.unit : undefined}
-          required
-        />
+        {manualUnit ? (
+          <div className="space-y-1.5">
+            <TextField
+              label="Polling unit code"
+              name="unit"
+              placeholder="e.g. NG/24/19/04/007"
+              autoCapitalize="characters"
+              hint={`Your sector: ${agent.sector}`}
+              value={formik.values.unit}
+              onChange={formik.handleChange}
+              onBlur={formik.handleBlur}
+              error={unitError}
+              required
+            />
+            {typingCode && isOnline && geographyVersionId && (
+              <button
+                type="button"
+                onClick={() => setTypingCode(false)}
+                className="font-mono text-[10px] font-bold uppercase tracking-widest text-primary"
+              >
+                Pick from the list instead
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <PollingUnitPicker
+              key={geographyVersionId}
+              geographyVersionId={geographyVersionId}
+              homeUnit={workspace.homeUnit ?? null}
+              onChange={selectUnit}
+              error={unitError}
+              onManual={() => setTypingCode(true)}
+            />
+            <button
+              type="button"
+              onClick={() => setTypingCode(true)}
+              className="font-mono text-[10px] font-bold uppercase tracking-widest text-primary"
+            >
+              Enter the code instead
+            </button>
+          </div>
+        )}
 
         <TextAreaField
           label="What happened?"

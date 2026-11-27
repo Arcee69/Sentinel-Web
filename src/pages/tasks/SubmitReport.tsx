@@ -55,7 +55,11 @@ export default function SubmitReport() {
     initialValues: { type: "" as ReportType | "", body: "", respondents: "", complete: true },
     validationSchema: schema,
     onSubmit: (values) => {
-      const assignmentId = taskQuery.data?.assignmentId ?? workspace.assignmentId;
+      // The task already resolved its campaign's assignment; falling back to
+      // the working campaign's would file under the wrong campaign.
+      const assignmentId = taskQuery.data
+        ? taskQuery.data.assignmentId
+        : workspace.assignmentId;
       if (!assignmentId) {
         toast.error("You have no active assignment. Contact your supervisor.");
         return;
@@ -64,7 +68,7 @@ export default function SubmitReport() {
       const draft: service.FieldReportDraft = {
         clientSubmissionId: crypto.randomUUID(),
         observedAt: new Date().toISOString(),
-        campaignId: workspace.campaignId,
+        campaignId: taskQuery.data?.campaignId ?? workspace.campaignId,
         assignmentId,
         taskId: id,
         method: values.type as ReportType,

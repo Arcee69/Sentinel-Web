@@ -145,5 +145,9 @@ export function errorMessage(err: unknown, fallback = "Something went wrong. Try
     const first = Object.values(e.fieldErrors)[0];
     if (first) return first;
   }
+  // A server fault is worth reporting; the request ID lets backend find it.
+  if (e.status >= 500 && e.requestId) {
+    return `${e.message || fallback} (Ref: ${e.requestId})`;
+  }
   return e.message || fallback;
 }

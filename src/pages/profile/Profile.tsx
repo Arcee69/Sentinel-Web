@@ -20,6 +20,7 @@ import Button from "../../components/ui/Button";
 import { useAgent, useAuth, useWorkspace } from "../../context/auth";
 import { useOffline } from "../../context/offline";
 import { useTheme } from "../../context/theme";
+import { ALL_CAMPAIGNS, useCampaignScope } from "../../hooks/useCampaignScope";
 import { useTasks } from "../../hooks/useTasks";
 import { timeAgo } from "../../lib/format";
 import * as service from "../../services/agentService";
@@ -50,7 +51,9 @@ export default function Profile() {
 
   // Same basis as Home: cancelled tasks don't count against the agent. The
   // context totals include them, so they're only the fallback before tasks load.
-  const tasks = useTasks().data?.filter((t) => t.status !== "Cancelled");
+  const tasksQuery = useTasks();
+  const scope = useCampaignScope(tasksQuery);
+  const tasks = tasksQuery.data?.filter((t) => t.status !== "Cancelled");
   const tasksTotal = tasks?.length ?? agent.stats.tasksTotal;
   const tasksCompleted =
     tasks?.filter((t) => t.status === "Completed").length ?? agent.stats.tasksCompleted;
@@ -108,14 +111,25 @@ export default function Profile() {
         <section className="divide-y divide-border rounded-sm border border-border bg-surface">
           <Row icon={<Mail className="size-4" />} label="Email" value={agent.email} />
           <Row icon={<Phone className="size-4" />} label="Phone" value={agent.phone ?? "—"} />
-          <Row icon={<MapPin className="size-4" />} label="Sector" value={agent.sector} />
-          <Row icon={<Flag className="size-4" />} label="Campaign" value={workspace.campaignName} />
+          <Row icon={<MapPin className="size-4" />} label="Location" value={agent.sector} />
+          <Row
+            icon={<Flag className="size-4" />}
+            label="Campaign"
+            value={
+              scope.multi
+                ? (scope.selectedCampaign?.name ?? `All · ${scope.campaigns.length} campaigns`)
+                : (scope.campaigns[0]?.name ?? workspace.campaignName)
+            }
+          />
         </section>
 
-        {!workspace.assignmentId && (
+        {/* Only the working campaign can lack an assignment; the others are listed because they have one. */}
+        {!workspace.assignmentId &&
+          (scope.selected === ALL_CAMPAIGNS || scope.selected === workspace.campaignId) && (
           <p className="flex items-start gap-2 rounded-sm border border-warning/30 bg-warning/10 px-3 py-2.5 text-[11px] leading-snug">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
-            You have no active assignment in this campaign, so reports can't be filed yet.
+            You have no active assignment in {workspace.campaignName}, so reports can't be filed
+            there yet.
             Contact your supervisor.
           </p>
         )}

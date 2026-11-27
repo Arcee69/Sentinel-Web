@@ -28,6 +28,9 @@ export const API = {
     reports: (placeId: string) => `/polling-places/${placeId}/reports`,
   },
   pollingOccasions: "/polling-occasions",
+  geography: {
+    units: (geographyVersionId: string) => `/geography-versions/${geographyVersionId}/units`,
+  },
   assignment: {
     heartbeat: (assignmentId: string) => `/assignments/${assignmentId}/heartbeat`,
   },

@@ -20,6 +20,7 @@ import type {
   Agent,
   ApiAuthContext,
   ApiFieldReport,
+  ApiGeographicUnit,
   ApiIncident,
   ApiLoginResult,
   ApiNotification,
@@ -39,6 +40,7 @@ import type {
   Task,
   TaskAction,
   Workspace,
+  WorkspaceCampaign,
 } from "../lib/types";
 
 /**
@@ -64,9 +66,16 @@ function titleCase(code: string): string {
 }
 
 /**
+ * The production campaign, from `VITE_PRIMARY_CAMPAIGN_ID`. It outranks a
+ * campaign remembered from an earlier session, so agents move onto it as soon
+ * as they're added to it instead of staying on an old mock campaign.
+ */
+const PRIMARY_CAMPAIGN_ID = import.meta.env.VITE_PRIMARY_CAMPAIGN_ID?.trim() || undefined;
+
+/**
  * Picks the campaign this app works under: one the agent `can_work`, with an
- * active assignment if they have one. `preferredCampaignId` keeps the same
- * campaign across refreshes.
+ * active assignment if they have one. The configured primary campaign wins;
+ * otherwise `preferredCampaignId` keeps the same campaign across refreshes.
  */
 export function resolveWorkspace(
   context: ApiAuthContext,
@@ -85,6 +94,7 @@ export function resolveWorkspace(
   );
 
   const score = (c: (typeof candidates)[number]) =>
+    (c.campaign.id === PRIMARY_CAMPAIGN_ID ? 8 : 0) +
     (c.campaign.id === preferredCampaignId ? 4 : 0) +
     (c.assignment ? 2 : 0) +
     (c.campaign.status === "active" ? 1 : 0);
@@ -97,6 +107,27 @@ export function resolveWorkspace(
 
   const unitNames: Record<string, string> = {};
   if (org.home_unit) unitNames[org.home_unit.id] = org.home_unit.name;
+
+  // Tasks hang off assignments, so only campaigns with an active one can have
+  // any. The working campaign leads even without one.
+  const campaigns: WorkspaceCampaign[] = [
+    {
+      id: campaign.id,
+      name: campaign.name,
+      assignmentId: assignment?.id ?? null,
+      geographyVersionId: campaign.geography_version_id,
+    },
+  ];
+  for (const c of candidates) {
+    if (c.assignment && !campaigns.some((known) => known.id === c.campaign.id)) {
+      campaigns.push({
+        id: c.campaign.id,
+        name: c.campaign.name,
+        assignmentId: c.assignment.id,
+        geographyVersionId: c.campaign.geography_version_id,
+      });
+    }
+  }
 
   return {
     agent: {
@@ -123,8 +154,39 @@ export function resolveWorkspace(
       campaignName: campaign.name,
       assignmentId: assignment?.id ?? null,
       unitNames,
+      campaigns,
+      homeUnit: org.home_unit
+        ? {
+            id: org.home_unit.id,
+            name: org.home_unit.name,
+            code: org.home_unit.official_code,
+            kind: org.home_unit.kind,
+            geographyVersionId: org.agent_profile?.geography_version_id ?? null,
+          }
+        : null,
     },
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                  Geography                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The units directly below `parentId` (or the root units when null), sorted by
+ * official code. The geography API is hierarchical: there is no flat search,
+ * so pickers walk it one level at a time.
+ */
+export async function fetchGeographyUnits(
+  geographyVersionId: string,
+  parentId: string | null,
+): Promise<ApiGeographicUnit[]> {
+  const units = await getAllPages<ApiGeographicUnit>(API.geography.units(geographyVersionId), {
+    parent_id: parentId ?? undefined,
+  });
+  return units.sort((a, b) =>
+    a.official_code.localeCompare(b.official_code, undefined, { numeric: true }),
+  );
 }
 
 export async function fetchContext(token?: string): Promise<ApiAuthContext> {
@@ -198,8 +260,16 @@ export async function heartbeat(assignmentId: string): Promise<void> {
 /*                                    Tasks                                   */
 /* -------------------------------------------------------------------------- */
 
+/** The agent's campaigns, falling back to the working one for older sessions. */
+export function workspaceCampaigns(workspace: Workspace): WorkspaceCampaign[] {
+  return workspace.campaigns?.length
+    ? workspace.campaigns
+    : [{ id: workspace.campaignId, name: workspace.campaignName }];
+}
+
 function mapTask(task: ApiTask, workspace: Workspace): Task {
   const fallbackArea = Object.values(workspace.unitNames)[0] ?? "Assigned area";
+  const campaign = workspaceCampaigns(workspace).find((c) => c.id === task.campaign_id);
 
   return {
     id: task.id,
@@ -217,13 +287,18 @@ function mapTask(task: ApiTask, workspace: Workspace): Task {
     completedAt: task.completed_at,
     instructions: task.instructions,
     target: task.target_count,
-    assignmentId: task.assignment_id,
+    assignmentId:
+      task.assignment_id ??
+      campaign?.assignmentId ??
+      (task.campaign_id === workspace.campaignId ? workspace.assignmentId : null),
+    campaignId: task.campaign_id,
+    campaignName: campaign?.name ?? "Campaign",
     revision: task.revision,
   };
 }
 
-export async function fetchTasks(workspace: Workspace): Promise<Task[]> {
-  const tasks = await getAllPages<ApiTask>(API.campaign.tasks(workspace.campaignId));
+export async function fetchTasks(workspace: Workspace, campaignId: string): Promise<Task[]> {
+  const tasks = await getAllPages<ApiTask>(API.campaign.tasks(campaignId));
   return tasks.map((task) => mapTask(task, workspace));
 }
 
