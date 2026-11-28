@@ -16,9 +16,12 @@ import type { ElectionReport, Task } from "../../lib/types";
 export default function Elections() {
   const workspace = useWorkspace();
 
+  // Election reports are field reports now, filed under each task's campaign,
+  // so read every campaign the agent works.
+  const campaignIds = service.workspaceCampaigns(workspace).map((c) => c.id);
   const reportsQuery = useQuery({
-    queryKey: ["election-reports", workspace.campaignId],
-    queryFn: () => service.fetchElectionReports(workspace.campaignId),
+    queryKey: ["election-reports", ...campaignIds],
+    queryFn: () => service.fetchElectionReports(campaignIds),
   });
 
   const tasksQuery = useTasks();
@@ -134,7 +137,9 @@ function ReportCard({ report }: { report: ElectionReport }) {
               {report.unitStatus}
             </Badge>
           )}
-          <Badge tone={REVIEW_STATE_STYLES[report.reviewState]}>{report.reviewState}</Badge>
+          {report.reviewState && (
+            <Badge tone={REVIEW_STATE_STYLES[report.reviewState]}>{report.reviewState}</Badge>
+          )}
         </div>
         <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
           {timeAgo(report.observedAt)}

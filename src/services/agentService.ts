@@ -6,6 +6,7 @@ import {
   CATEGORY_LABEL,
   COLLECTION_METHOD_CODE,
   INCIDENT_STATUS_LABEL,
+  OPERATING_STATUS_CODE,
   OPERATING_STATUS_LABEL,
   PRIORITY_LABEL,
   REVIEW_STATE_LABEL,
@@ -24,7 +25,6 @@ import type {
   ApiIncident,
   ApiLoginResult,
   ApiNotification,
-  ApiPollingOccasion,
   ApiPollingPlace,
   ApiPollingReport,
   ApiTask,
@@ -35,6 +35,7 @@ import type {
   MediaItem,
   Notice,
   NotificationPreferences,
+  PollingUnitStatus,
   ReportType,
   Session,
   Task,
@@ -459,10 +460,6 @@ export async function lookupPollingPlaces(
   return res.data;
 }
 
-export function fetchPollingOccasions(): Promise<ApiPollingOccasion[]> {
-  return getAllPages<ApiPollingOccasion>(API.pollingOccasions);
-}
-
 export interface PollingReportDraft {
   clientSubmissionId: string;
   /** Sent as `Idempotency-Key`; reused with the identical body on every retry. */
@@ -528,26 +525,125 @@ export async function submitPollingReport(
   return report;
 }
 
-function mapPollingReport(report: ApiPollingReport): ElectionReport {
+/* ---------------------- Election reports as field reports --------------------- */
+
+/**
+ * Election reports are filed as field reports (`activity_type:
+ * election_report`), not against a polling place, so they don't wait on a
+ * published polling occasion. The field-report contract has no slots for the
+ * subject or figures, so they lead the narrative as labelled lines — readable
+ * on the back office, and parsed back for the Elections list.
+ */
+const ELECTION_ACTIVITY = "election_report";
+
+const NARRATIVE_KEYS = {
+  subject: "Election report",
+  unit: "Polling unit",
+  status: "Polling unit status",
+  accredited: "Accredited voters",
+  votesCast: "Votes cast",
+} as const;
+
+export interface ElectionReportDraft {
+  clientSubmissionId: string;
+  observedAt: string;
+  campaignId: string;
+  assignmentId: string;
+  taskId?: string;
+  /** Display label of the subject, e.g. "Votes cast at the ward". */
+  subject: string;
+  unitCode: string;
+  /** Known when the unit was picked from the list; typed codes have none. */
+  unitId?: string;
+  unitName?: string;
+  unitStatus?: PollingUnitStatus;
+  accredited?: number;
+  votesCast?: number;
+  notes: string;
+  media: MediaItem[];
+}
+
+function electionNarrative(draft: ElectionReportDraft): string {
+  const unit = draft.unitName ? `${draft.unitCode} · ${draft.unitName}` : draft.unitCode;
+  const lines = [
+    `${NARRATIVE_KEYS.subject}: ${draft.subject}`,
+    `${NARRATIVE_KEYS.unit}: ${unit}`,
+    draft.unitStatus && `${NARRATIVE_KEYS.status}: ${draft.unitStatus}`,
+    draft.accredited !== undefined && `${NARRATIVE_KEYS.accredited}: ${draft.accredited}`,
+    draft.votesCast !== undefined && `${NARRATIVE_KEYS.votesCast}: ${draft.votesCast}`,
+  ].filter(Boolean);
+  return `${lines.join("\n")}\n\n${draft.notes}`;
+}
+
+export async function submitElectionReport(
+  draft: ElectionReportDraft,
+  onProgress?: ProgressHandler,
+): Promise<ApiFieldReport> {
+  const { data: report } = await postMethod<ApiFieldReport>(
+    API.campaign.fieldReports(draft.campaignId),
+    {
+      assignment_id: draft.assignmentId,
+      task_id: draft.taskId,
+      activity_type: ELECTION_ACTIVITY,
+      operating_status: draft.unitStatus ? OPERATING_STATUS_CODE[draft.unitStatus] : undefined,
+      geographic_unit_id: draft.unitId,
+      narrative: electionNarrative(draft),
+      observed_at: draft.observedAt,
+      client_submission_id: draft.clientSubmissionId,
+    },
+  );
+
+  if (draft.unitId) rememberPlace(draft.unitId, { code: draft.unitCode, name: draft.unitName });
+  await uploadEvidence({ parent: "field_report", parentId: report.id, media: draft.media }, onProgress);
+  return report;
+}
+
+/** Splits our labelled header lines from the agent's own notes. */
+function parseElectionNarrative(narrative: string) {
+  const [head, ...rest] = narrative.split(/\n\s*\n/);
+  const fields: Record<string, string> = {};
+  for (const line of head.split("\n")) {
+    const at = line.indexOf(": ");
+    if (at > 0) fields[line.slice(0, at)] = line.slice(at + 2).trim();
+  }
+  // Not one of ours (filed elsewhere): show it whole.
+  if (!(NARRATIVE_KEYS.subject in fields)) return { fields: {}, notes: narrative };
+  return { fields, notes: rest.join("\n\n").trim() };
+}
+
+const toCount = (value: string | undefined) => {
+  const n = value === undefined ? NaN : Number(value);
+  return Number.isFinite(n) ? n : null;
+};
+
+function mapElectionFieldReport(report: ApiFieldReport): ElectionReport {
+  const { fields, notes } = parseElectionNarrative(report.narrative ?? "");
   return {
     id: report.id,
-    subject: subjectLabel(report.subject),
-    unitLabel: placeLabel(report.polling_unit_id),
+    subject: fields[NARRATIVE_KEYS.subject] ?? null,
+    unitLabel: fields[NARRATIVE_KEYS.unit] ?? placeLabel(report.geographic_unit_id ?? null),
     unitStatus: report.operating_status
       ? (OPERATING_STATUS_LABEL[report.operating_status] ?? null)
-      : null,
-    accredited: report.participation?.accredited_persons ?? null,
-    votesCast: report.reported_votes_cast ?? report.participation?.participating_persons ?? null,
-    notes: report.notes,
-    reviewState: REVIEW_STATE_LABEL[report.review_state] ?? "Pending review",
+      : ((fields[NARRATIVE_KEYS.status] as PollingUnitStatus | undefined) ?? null),
+    accredited: toCount(fields[NARRATIVE_KEYS.accredited]),
+    votesCast: toCount(fields[NARRATIVE_KEYS.votesCast]),
+    notes: notes || null,
+    reviewState: report.review_state ? (REVIEW_STATE_LABEL[report.review_state] ?? null) : null,
     taskId: report.task_id,
     observedAt: report.observed_at,
   };
 }
 
-export async function fetchElectionReports(campaignId: string): Promise<ElectionReport[]> {
-  const reports = await getAllPages<ApiPollingReport>(API.campaign.pollingReports(campaignId));
-  return reports.map(mapPollingReport);
+/** The agent's election reports across the given campaigns, newest first. */
+export async function fetchElectionReports(campaignIds: string[]): Promise<ElectionReport[]> {
+  const perCampaign = await Promise.all(
+    campaignIds.map((id) => getAllPages<ApiFieldReport>(API.campaign.fieldReports(id))),
+  );
+  return perCampaign
+    .flat()
+    .filter((report) => report.activity_type === ELECTION_ACTIVITY)
+    .map(mapElectionFieldReport)
+    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
 }
 
 /* -------------------------------------------------------------------------- */

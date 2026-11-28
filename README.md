@@ -67,7 +67,7 @@ normalised to `ApiError` in [`errors.ts`](src/services/errors.ts).
 | Home | `/auth/context`, `/campaigns/{c}/tasks`, `/campaigns/{c}/notifications`, `/staff-notifications/{n}/read` |
 | Tasks | `/campaigns/{c}/tasks`, `/tasks/{t}`, `/tasks/{t}/start`, `/tasks/{t}/complete` (with `expected_revision`) |
 | Task report | `POST /campaigns/{c}/field-reports` (`activity_type: task_note`), then `/media/uploads` |
-| Election | `/geography-versions/{g}/units?parent_id=` (polling unit picker, one level at a time from the agent's home unit), `/campaigns/{c}/polling-reports`, `/campaigns/{c}/polling-places?code=`, `POST /polling-places/{p}/reports` (+ `Idempotency-Key`), `/polling-occasions` when a code matches several elections |
+| Election | `/geography-versions/{g}/units?parent_id=` (polling unit picker, one level at a time from the agent's home unit), `POST /campaigns/{c}/field-reports` with `activity_type: election_report` (subject and figures lead the `narrative`; `operating_status`, `geographic_unit_id`, optional `task_id`), then `/media/uploads`; the list reads `GET /campaigns/{c}/field-reports` filtered to that activity |
 | Incidents | `/geography-versions/{g}/units?parent_id=` (same polling unit picker as Election), `/campaigns/{c}/incidents` GET/POST, then `/media/uploads` |
 | Profile | context snapshot, `PATCH /auth/notification-preferences`, `/auth/logout` |
 | Password | `/auth/password/forgot`, `/auth/password/reset` (link lands on `/reset-password?token=&email=`) |

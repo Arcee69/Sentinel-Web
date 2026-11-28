@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormik } from "formik";
 import * as Yup from "yup";
-import { CircleSlash, CloudOff, Vote } from "lucide-react";
+import { CloudOff, Vote } from "lucide-react";
 import { toast } from "sonner";
 import MediaPicker from "../../components/MediaPicker";
 import PageHeader from "../../components/PageHeader";
@@ -18,42 +17,19 @@ import { useTasks } from "../../hooks/useTasks";
 import {
   ELECTION_SUBJECTS,
   ELECTION_SUBJECTS_NEEDING_FIGURES,
-  OPERATING_STATUS_CODE,
   POLLING_UNIT_STATUSES,
   POLLING_UNIT_STATUS_STYLES,
-  SUBJECT_CODE,
 } from "../../lib/constants";
 import { cn } from "../../lib/format";
 import { isActionable } from "../../lib/tasks";
 import * as service from "../../services/agentService";
-import { toApiError } from "../../services/errors";
-import type { ApiPollingPlace, MediaItem, PollingUnitStatus } from "../../lib/types";
+import type { MediaItem, PollingUnitStatus } from "../../lib/types";
 
 /** Figures are mandatory for the subjects that exist to carry them. */
 const needsFigures = (subject: string) =>
   ELECTION_SUBJECTS_NEEDING_FIGURES.includes(subject);
 
 const normaliseCode = (value: string) => value.trim().toUpperCase();
-
-/** Polling places only exist once an election (polling occasion) is published. */
-const REPORTING_CLOSED_MESSAGE = "Reporting has not opened for this election.";
-
-const occasionsQueryOptions = {
-  queryKey: ["polling-occasions"],
-  queryFn: service.fetchPollingOccasions,
-  staleTime: 10 * 60_000,
-};
-
-/**
- * The lookup finds nothing until the election (polling occasion) behind the
- * campaign is published, so an empty result is usually setup, not a typo.
- */
-const NO_PLACE_MESSAGE =
-  "No published polling unit in this campaign has this code. If the code is right, the election may not be published yet — contact your supervisor.";
-
-/** The agent's own unit can't be a typo, so say what's actually missing. */
-const NO_PLACE_OWN_UNIT_MESSAGE =
-  "Your polling unit isn't open for reports yet — the election hasn't been published for this campaign. Contact your supervisor.";
 
 const count = Yup.number()
   .transform((value, original) => (original === "" ? undefined : value))
@@ -97,21 +73,31 @@ const schema = Yup.object({
     .required("Describe what you observed"),
 });
 
+interface PickedUnit {
+  id: string;
+  official_code: string;
+  name: string;
+}
+
+/**
+ * Files an election report as a campaign field report
+ * (`POST /campaigns/{c}/field-reports`, `activity_type: election_report`).
+ * It needs no published polling place, so it is never blocked on one.
+ */
 export default function SubmitElectionReport() {
   const agent = useAgent();
   const workspace = useWorkspace();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { isOnline } = useOffline();
   const [searchParams] = useSearchParams();
 
   const [media, setMedia] = useState<MediaItem[]>([]);
-  /** The code as last committed (on blur), which is what gets looked up. */
-  const [lookupCode, setLookupCode] = useState("");
   /** Guards the deep-link prefill so it can never overwrite typed input. */
   const prefilled = useRef(false);
   /** The agent chose to type the code instead of picking it. */
   const [typingCode, setTypingCode] = useState(false);
+  /** The unit chosen in the picker; its ID goes with the report. */
+  const [pickedUnit, setPickedUnit] = useState<PickedUnit | null>(null);
 
   const tasksQuery = useTasks();
 
@@ -125,7 +111,7 @@ export default function SubmitElectionReport() {
   const multiCampaign = new Set(openElectionTasks.map((t) => t.campaignId)).size > 1;
 
   const { mutation: submitMutation, progress } = useFieldSubmission({
-    kind: "polling-report",
+    kind: "election-report",
     sentMessage: "Election report filed — the collation desk has it",
     invalidate: [["election-reports"]],
     onDone: () => navigate("/elections", { replace: true }),
@@ -136,7 +122,6 @@ export default function SubmitElectionReport() {
       taskId: searchParams.get("task") ?? "",
       subject: "",
       unit: "",
-      placeId: "",
       unitStatus: "" as PollingUnitStatus | "",
       accredited: "",
       votesCast: "",
@@ -145,81 +130,28 @@ export default function SubmitElectionReport() {
     },
     validationSchema: schema,
     enableReinitialize: false,
-    onSubmit: async (values, helpers) => {
+    onSubmit: async (values) => {
       if (!assignmentId) {
         toast.error("You have no active assignment. Contact your supervisor.");
         return;
       }
 
-      // The form may have been filled before the occasions check landed;
-      // confirm before sending. A failed check doesn't block — only a
-      // confirmed empty list does.
-      if (isOnline) {
-        const occasions = await queryClient.fetchQuery(occasionsQueryOptions).catch(() => null);
-        if (occasions?.length === 0) {
-          toast.error(REPORTING_CLOSED_MESSAGE);
-          return;
-        }
-      }
-
       const code = normaliseCode(values.unit);
-      let place: ApiPollingPlace | null = null;
+      // The picked unit only counts if the code wasn't edited by hand since.
+      const picked =
+        pickedUnit && normaliseCode(pickedUnit.official_code) === code ? pickedUnit : null;
 
-      // Online, the code must resolve to exactly one published polling place
-      // before anything is filed. Offline, it is resolved when the queue syncs.
-      if (isOnline) {
-        // Null when the lookup couldn't run; the queue resolves the code later.
-        let matches: ApiPollingPlace[] | null;
-        try {
-          matches = await queryClient.fetchQuery({
-            queryKey: placesKey(code),
-            queryFn: () => service.lookupPollingPlaces(campaignId, code),
-            staleTime: 10 * 60_000,
-          });
-        } catch (error) {
-          const apiError = toApiError(error);
-          if (!apiError.isNotFound && !apiError.isNetwork) {
-            toast.error(apiError.message);
-            return;
-          }
-          if (apiError.isNotFound) {
-            helpers.setFieldError("unit", noPlaceMessage(code));
-            return;
-          }
-          matches = null;
-        }
-
-        if (matches?.length === 0) {
-          setLookupCode(code);
-          helpers.setFieldError("unit", noPlaceMessage(code));
-          return;
-        }
-
-        if (matches && matches.length > 1) {
-          place = matches.find((m) => m.id === values.placeId) ?? null;
-          if (!place) {
-            setLookupCode(code);
-            helpers.setFieldError("placeId", "Pick which election this report is for");
-            return;
-          }
-        } else {
-          place = matches?.[0] ?? null;
-        }
-      }
-
-      const draft: service.PollingReportDraft = {
+      const draft: service.ElectionReportDraft = {
         clientSubmissionId: crypto.randomUUID(),
-        idempotencyKey: crypto.randomUUID(),
         observedAt: new Date().toISOString(),
         campaignId,
         assignmentId,
         taskId: values.taskId || undefined,
+        subject: values.subject,
         unitCode: code,
-        place,
-        subject: SUBJECT_CODE[values.subject],
-        operatingStatus: values.unitStatus
-          ? OPERATING_STATUS_CODE[values.unitStatus]
-          : undefined,
+        unitId: picked?.id,
+        unitName: picked?.name,
+        unitStatus: values.unitStatus || undefined,
         accredited: values.accredited === "" ? undefined : Number(values.accredited),
         votesCast: values.votesCast === "" ? undefined : Number(values.votesCast),
         notes: values.body.trim(),
@@ -248,38 +180,14 @@ export default function SubmitElectionReport() {
   // the campaign's geography was known) the agent types the code instead.
   const manualUnit = typingCode || !isOnline || !geographyVersionId;
 
-  const homeCode = workspace.homeUnit?.code ? normaliseCode(workspace.homeUnit.code) : null;
-  const noPlaceMessage = (code: string) =>
-    code === homeCode ? NO_PLACE_OWN_UNIT_MESSAGE : NO_PLACE_MESSAGE;
-
   const { setFieldValue } = formik;
   const selectUnit = useCallback(
-    (unit: { official_code: string } | null) => {
-      const code = unit ? normaliseCode(unit.official_code) : "";
-      void setFieldValue("unit", code);
-      void setFieldValue("placeId", "");
-      setLookupCode(code);
+    (unit: PickedUnit | null) => {
+      setPickedUnit(unit);
+      void setFieldValue("unit", unit ? normaliseCode(unit.official_code) : "");
     },
     [setFieldValue],
   );
-
-  const placesKey = (code: string) => ["polling-places", campaignId, code];
-
-  const placesQuery = useQuery({
-    queryKey: placesKey(lookupCode),
-    queryFn: () => service.lookupPollingPlaces(campaignId, lookupCode),
-    enabled: isOnline && lookupCode.length >= 3,
-    retry: false,
-    staleTime: 10 * 60_000,
-  });
-
-  const places = placesQuery.data ?? [];
-
-  // Decides whether reporting is open at all, and names the elections apart
-  // when one code matches several.
-  const occasionsQuery = useQuery(occasionsQueryOptions);
-  // Only a confirmed empty list closes the form; an error or no signal doesn't.
-  const reportingClosed = occasionsQuery.isSuccess && occasionsQuery.data.length === 0;
 
   /**
    * Picking a task fills in everything the admin already told us, so the agent
@@ -328,35 +236,11 @@ export default function SubmitElectionReport() {
       : null;
 
   const figuresRequired = needsFigures(formik.values.subject);
-  const codeIsCurrent = lookupCode !== "" && lookupCode === normaliseCode(formik.values.unit);
 
-  const unitHint = (() => {
-    if (!isOnline) return "Offline — the code is checked when this report syncs.";
-    if (!codeIsCurrent) {
-      return manualUnit
-        ? `Your sector: ${agent.sector}. Reports are recorded against the polling unit, not the ward.`
-        : undefined;
-    }
-    if (placesQuery.isFetching) return "Checking code…";
-    if (places.length === 1) return `✓ ${places[0].name}`;
-    if (places.length > 1) return `${places[0].name} — used in ${places.length} elections, pick one below.`;
-    return undefined;
-  })();
-
-  const unitError =
-    formik.touched.unit && formik.errors.unit
-      ? formik.errors.unit
-      : codeIsCurrent && placesQuery.isError
-        ? toApiError(placesQuery.error).isNotFound
-          ? noPlaceMessage(lookupCode)
-          : toApiError(placesQuery.error).message
-        : codeIsCurrent && placesQuery.isSuccess && places.length === 0
-          ? noPlaceMessage(lookupCode)
-          : undefined;
-
-  const occasionName = (occasionId: string) =>
-    occasionsQuery.data?.find((o) => o.id === occasionId)?.name ??
-    `Election ${occasionId.slice(0, 8)}`;
+  const unitHint = manualUnit
+    ? `Your sector: ${agent.sector}. Reports are recorded against the polling unit, not the ward.`
+    : undefined;
+  const unitError = formik.touched.unit ? formik.errors.unit : undefined;
 
   return (
     <>
@@ -371,17 +255,7 @@ export default function SubmitElectionReport() {
           </span>
         </p>
 
-        {reportingClosed && (
-          <p
-            role="status"
-            className="flex items-start gap-2 rounded-sm border border-warning/30 bg-warning/10 px-3 py-2.5 text-xs font-medium leading-snug"
-          >
-            <CircleSlash className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
-            {REPORTING_CLOSED_MESSAGE}
-          </p>
-        )}
-
-        {!isOnline && !reportingClosed && (
+        {!isOnline && (
           <p className="flex items-start gap-2 rounded-sm border border-warning/30 bg-warning/10 px-3 py-2.5 text-[11px] leading-snug">
             <CloudOff className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
             You're offline. This return and its media stay on your device and send
@@ -389,218 +263,189 @@ export default function SubmitElectionReport() {
           </p>
         )}
 
-        {/* A disabled fieldset disables every control inside it, the submit button included. */}
-        <fieldset
-          disabled={reportingClosed}
-          className={cn("min-w-0 space-y-5", reportingClosed && "opacity-60")}
-        >
-          {openElectionTasks.length > 0 && (
-            <SelectField
-              label="Answering an assigned task?"
-              name="taskId"
-              options={openElectionTasks.map((task) => ({
-                value: task.id,
-                label: multiCampaign ? `${task.title} · ${task.campaignName}` : task.title,
-              }))}
-              placeholder="Not linked to a task"
-              value={formik.values.taskId}
-              onChange={(event) => void linkTask(event.target.value)}
-              onBlur={formik.handleBlur}
-            />
-          )}
-
+        {openElectionTasks.length > 0 && (
           <SelectField
-            label="What are you reporting?"
-            name="subject"
-            options={ELECTION_SUBJECTS}
-            placeholder="Select a report subject"
-            value={formik.values.subject}
-            onChange={formik.handleChange}
+            label="Answering an assigned task?"
+            name="taskId"
+            options={openElectionTasks.map((task) => ({
+              value: task.id,
+              label: multiCampaign ? `${task.title} · ${task.campaignName}` : task.title,
+            }))}
+            placeholder="Not linked to a task"
+            value={formik.values.taskId}
+            onChange={(event) => void linkTask(event.target.value)}
             onBlur={formik.handleBlur}
-            error={formik.touched.subject ? formik.errors.subject : undefined}
-            required
           />
+        )}
 
-          {manualUnit ? (
-            <div className="space-y-1.5">
-              <TextField
-                label="Polling unit code"
-                name="unit"
-                placeholder="e.g. NG/24/19/01/001"
-                autoCapitalize="characters"
-                hint={unitHint}
-                value={formik.values.unit}
-                onChange={(event) => {
-                  formik.handleChange(event);
-                  void formik.setFieldValue("placeId", "");
-                }}
-                onBlur={(event) => {
-                  formik.handleBlur(event);
-                  setLookupCode(normaliseCode(event.target.value));
-                }}
-                error={unitError}
-                required
-              />
-              {typingCode && isOnline && geographyVersionId && (
-                <button
-                  type="button"
-                  onClick={() => setTypingCode(false)}
-                  className="font-mono text-[10px] font-bold uppercase tracking-widest text-primary"
-                >
-                  Pick from the list instead
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <PollingUnitPicker
-                key={geographyVersionId}
-                geographyVersionId={geographyVersionId}
-                homeUnit={workspace.homeUnit ?? null}
-                onChange={selectUnit}
-                hint={unitHint}
-                error={unitError}
-                onManual={() => setTypingCode(true)}
-              />
-              <button
-                type="button"
-                onClick={() => setTypingCode(true)}
-                className="font-mono text-[10px] font-bold uppercase tracking-widest text-primary"
-              >
-                Enter the code instead
-              </button>
-            </div>
-          )}
+        <SelectField
+          label="What are you reporting?"
+          name="subject"
+          options={ELECTION_SUBJECTS}
+          placeholder="Select a report subject"
+          value={formik.values.subject}
+          onChange={formik.handleChange}
+          onBlur={formik.handleBlur}
+          error={formik.touched.subject ? formik.errors.subject : undefined}
+          required
+        />
 
-          {codeIsCurrent && places.length > 1 && (
-            <SelectField
-              label="Which election?"
-              name="placeId"
-              options={places.map((place) => ({
-                value: place.id,
-                label: occasionName(place.polling_occasion_id),
-              }))}
-              placeholder="Select the election"
-              value={formik.values.placeId}
+        {manualUnit ? (
+          <div className="space-y-1.5">
+            <TextField
+              label="Polling unit code"
+              name="unit"
+              placeholder="e.g. NG/24/19/01/001"
+              autoCapitalize="characters"
+              hint={unitHint}
+              value={formik.values.unit}
               onChange={formik.handleChange}
               onBlur={formik.handleBlur}
-              error={formik.errors.placeId}
+              error={unitError}
               required
             />
-          )}
-
-          <div className="space-y-1.5">
-            <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              Polling unit status <span className="text-destructive">*</span>
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              {POLLING_UNIT_STATUSES.map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => formik.setFieldValue("unitStatus", status)}
-                  aria-pressed={formik.values.unitStatus === status}
-                  className={cn(
-                    "rounded-sm border py-2.5 font-mono text-[10px] font-bold uppercase tracking-widest transition-colors",
-                    formik.values.unitStatus === status
-                      ? POLLING_UNIT_STATUS_STYLES[status]
-                      : "border-border bg-surface text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {status}
-                </button>
-              ))}
-            </div>
-            {formik.touched.unitStatus && formik.errors.unitStatus && (
-              <p className="text-[11px] font-medium text-destructive">
-                {formik.errors.unitStatus}
-              </p>
+            {typingCode && isOnline && geographyVersionId && (
+              <button
+                type="button"
+                onClick={() => setTypingCode(false)}
+                className="font-mono text-[10px] font-bold uppercase tracking-widest text-primary"
+              >
+                Pick from the list instead
+              </button>
             )}
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <TextField
-              label="Accredited"
-              name="accredited"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              placeholder="0"
-              value={formik.values.accredited}
-              onChange={formik.handleChange}
-              onBlur={formik.handleBlur}
-              error={formik.touched.accredited ? formik.errors.accredited : undefined}
-              required={figuresRequired}
+        ) : (
+          <div className="space-y-1.5">
+            <PollingUnitPicker
+              key={geographyVersionId}
+              geographyVersionId={geographyVersionId}
+              homeUnit={workspace.homeUnit ?? null}
+              onChange={selectUnit}
+              hint={unitHint}
+              error={unitError}
+              onManual={() => setTypingCode(true)}
             />
-            <TextField
-              label="Votes cast"
-              name="votesCast"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              placeholder="0"
-              value={formik.values.votesCast}
-              onChange={formik.handleChange}
-              onBlur={formik.handleBlur}
-              error={formik.touched.votesCast ? formik.errors.votesCast : undefined}
-              required={figuresRequired}
-            />
+            <button
+              type="button"
+              onClick={() => setTypingCode(true)}
+              className="font-mono text-[10px] font-bold uppercase tracking-widest text-primary"
+            >
+              Enter the code instead
+            </button>
           </div>
+        )}
 
-          {turnout !== null && (
-            <p className="-mt-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-              Turnout: <span className="font-bold text-foreground">{turnout}%</span> of
-              accredited voters
+        <div className="space-y-1.5">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+            Polling unit status <span className="text-destructive">*</span>
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {POLLING_UNIT_STATUSES.map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => formik.setFieldValue("unitStatus", status)}
+                aria-pressed={formik.values.unitStatus === status}
+                className={cn(
+                  "rounded-sm border py-2.5 font-mono text-[10px] font-bold uppercase tracking-widest transition-colors",
+                  formik.values.unitStatus === status
+                    ? POLLING_UNIT_STATUS_STYLES[status]
+                    : "border-border bg-surface text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+          {formik.touched.unitStatus && formik.errors.unitStatus && (
+            <p className="text-[11px] font-medium text-destructive">
+              {formik.errors.unitStatus}
             </p>
           )}
+        </div>
 
-          <TextAreaField
-            label="Observations"
-            name="body"
-            placeholder="Opening time, queue length, party agents present, BVAS performance, and anything the collation desk should know."
-            value={formik.values.body}
+        <div className="grid grid-cols-2 gap-3">
+          <TextField
+            label="Accredited"
+            name="accredited"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            placeholder="0"
+            value={formik.values.accredited}
             onChange={formik.handleChange}
             onBlur={formik.handleBlur}
-            error={formik.touched.body ? formik.errors.body : undefined}
-            required
+            error={formik.touched.accredited ? formik.errors.accredited : undefined}
+            required={figuresRequired}
           />
-
-          <MediaPicker
-            value={media}
-            onChange={setMedia}
-            label="Photos of posted results"
-            hint="Attach the result sheet, posted figures, or the unit itself. Evidence may show as pending while it's scanned."
+          <TextField
+            label="Votes cast"
+            name="votesCast"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            placeholder="0"
+            value={formik.values.votesCast}
+            onChange={formik.handleChange}
+            onBlur={formik.handleBlur}
+            error={formik.touched.votesCast ? formik.errors.votesCast : undefined}
+            required={figuresRequired}
           />
+        </div>
 
-          {formik.values.taskId && (
-            <CheckboxField
-              name="complete"
-              label="Mark the linked task complete"
-              hint={
-                isOnline
-                  ? "Untick if this task needs more returns."
-                  : "Offline: finish the task from its screen once this report has synced."
-              }
-              checked={formik.values.complete && isOnline}
-              disabled={!isOnline}
-              onChange={formik.handleChange}
-            />
-          )}
+        {turnout !== null && (
+          <p className="-mt-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            Turnout: <span className="font-bold text-foreground">{turnout}%</span> of
+            accredited voters
+          </p>
+        )}
 
-          <UploadProgress
-            percent={progress}
-            visible={submitMutation.isPending && media.length > 0}
+        <TextAreaField
+          label="Observations"
+          name="body"
+          placeholder="Opening time, queue length, party agents present, BVAS performance, and anything the collation desk should know."
+          value={formik.values.body}
+          onChange={formik.handleChange}
+          onBlur={formik.handleBlur}
+          error={formik.touched.body ? formik.errors.body : undefined}
+          required
+        />
+
+        <MediaPicker
+          value={media}
+          onChange={setMedia}
+          label="Photos of posted results"
+          hint="Attach the result sheet, posted figures, or the unit itself. Evidence may show as pending while it's scanned."
+        />
+
+        {formik.values.taskId && (
+          <CheckboxField
+            name="complete"
+            label="Mark the linked task complete"
+            hint={
+              isOnline
+                ? "Untick if this task needs more returns."
+                : "Offline: finish the task from its screen once this report has synced."
+            }
+            checked={formik.values.complete && isOnline}
+            disabled={!isOnline}
+            onChange={formik.handleChange}
           />
+        )}
 
-          <Button
-            type="submit"
-            size="lg"
-            fullWidth
-            loading={formik.isSubmitting || submitMutation.isPending}
-          >
-            {isOnline ? "File election report" : "Save & queue"}
-          </Button>
-        </fieldset>
+        <UploadProgress
+          percent={progress}
+          visible={submitMutation.isPending && media.length > 0}
+        />
+
+        <Button
+          type="submit"
+          size="lg"
+          fullWidth
+          loading={formik.isSubmitting || submitMutation.isPending}
+        >
+          {isOnline ? "File election report" : "Save & queue"}
+        </Button>
       </form>
     </>
   );

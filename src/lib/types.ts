@@ -123,7 +123,12 @@ export interface ApiFieldReport {
   activity_type: string;
   collection_method: string | null;
   people_reached: number | null;
-  narrative: string;
+  narrative: string | null;
+  /** Polling unit state; election reports carry it. */
+  operating_status?: string | null;
+  /** The polling unit an election report was filed from. */
+  geographic_unit_id?: string | null;
+  review_state?: string | null;
   observed_at: string;
   received_at: string;
   client_submission_id: string;
@@ -329,7 +334,8 @@ export interface ElectionReport {
   accredited: number | null;
   votesCast: number | null;
   notes: string | null;
-  reviewState: ReviewState;
+  /** Null when the record carries no review state (field reports may not). */
+  reviewState: ReviewState | null;
   taskId: string | null;
   observedAt: string;
 }
@@ -397,6 +403,7 @@ export type EvidenceParent = "field_report" | "polling_report" | "incident";
 export type OutboxKind =
   | "field-report"
   | "polling-report"
+  | "election-report"
   | "incident-report"
   | "task-transition"
   | "evidence";

@@ -36,6 +36,7 @@ const PREFERENCES: { key: keyof NotificationPreferences; label: string }[] = [
 const KIND_LABEL: Record<OutboxKind, string> = {
   "field-report": "Task report",
   "polling-report": "Election report",
+  "election-report": "Election report",
   "incident-report": "Incident report",
   "task-transition": "Task update",
   evidence: "Attachments",

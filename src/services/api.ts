@@ -14,7 +14,6 @@ export const API = {
   campaign: {
     tasks: (campaignId: string) => `/campaigns/${campaignId}/tasks`,
     fieldReports: (campaignId: string) => `/campaigns/${campaignId}/field-reports`,
-    pollingReports: (campaignId: string) => `/campaigns/${campaignId}/polling-reports`,
     pollingPlaces: (campaignId: string) => `/campaigns/${campaignId}/polling-places`,
     incidents: (campaignId: string) => `/campaigns/${campaignId}/incidents`,
     notifications: (campaignId: string) => `/campaigns/${campaignId}/notifications`,
@@ -27,7 +26,6 @@ export const API = {
   pollingPlace: {
     reports: (placeId: string) => `/polling-places/${placeId}/reports`,
   },
-  pollingOccasions: "/polling-occasions",
   geography: {
     units: (geographyVersionId: string) => `/geography-versions/${geographyVersionId}/units`,
   },

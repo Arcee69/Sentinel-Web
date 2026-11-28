@@ -3,11 +3,13 @@ import type { OutboxItem, OutboxKind, TaskAction } from "./types";
 import { toApiError } from "../services/errors";
 import {
   EvidencePendingError,
+  submitElectionReport,
   submitFieldReport,
   submitIncident,
   submitPollingReport,
   transitionTask,
   uploadEvidence,
+  type ElectionReportDraft,
   type EvidenceJob,
   type FieldReportDraft,
   type IncidentDraft,
@@ -84,6 +86,10 @@ function dispatch(kind: OutboxKind, payload: unknown, onProgress?: ProgressHandl
   switch (kind) {
     case "field-report":
       return submitFieldReport(payload as FieldReportDraft, onProgress);
+    case "election-report":
+      return submitElectionReport(payload as ElectionReportDraft, onProgress);
+    // Queued before election reports moved to field reports; kept so those
+    // items still send (or surface as rejected) instead of vanishing.
     case "polling-report":
       return submitPollingReport(payload as PollingReportDraft, onProgress);
     case "incident-report":
@@ -102,6 +108,7 @@ function dispatch(kind: OutboxKind, payload: unknown, onProgress?: ProgressHandl
 const KNOWN_KINDS: OutboxKind[] = [
   "field-report",
   "polling-report",
+  "election-report",
   "incident-report",
   "task-transition",
   "evidence",
