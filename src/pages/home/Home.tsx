@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ClipboardList, FileText, MapPin, TriangleAlert, Vote } from "lucide-react";
+import { Bell, ClipboardList, FileText, MapPin, TriangleAlert, Vote } from "lucide-react";
 import CampaignSelect from "../../components/CampaignSelect";
 import NoticeBoard from "../../components/NoticeBoard";
 import ProgressRing from "../../components/ProgressRing";
@@ -7,6 +7,7 @@ import { FeaturedTaskCard, TaskRow } from "../../components/TaskCard";
 import { EmptyState, ErrorState, Skeleton } from "../../components/ui/States";
 import { useAgent } from "../../context/auth";
 import { ALL_CAMPAIGNS, useCampaignScope } from "../../hooks/useCampaignScope";
+import { useNotices } from "../../hooks/useNotices";
 import { useTasks } from "../../hooks/useTasks";
 import { greeting } from "../../lib/format";
 import { isActionable } from "../../lib/tasks";
@@ -17,6 +18,7 @@ export default function Home() {
   const agent = useAgent();
   const tasksQuery = useTasks();
   const scope = useCampaignScope(tasksQuery);
+  const unreadMessages = useNotices().unread.length;
 
   // Cancelled work drops out of the quota entirely.
   const tasks = (tasksQuery.data ?? []).filter((t) => t.status !== "Cancelled");
@@ -47,9 +49,25 @@ export default function Home() {
               HOME
             </h1>
           </div>
-          <span className="shrink-0 rounded-sm border border-primary/25 bg-primary/10 px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-primary">
-            {agent.role}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="rounded-sm border border-primary/25 bg-primary/10 px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-widest text-primary">
+              {agent.role}
+            </span>
+            <Link
+              to="/messages"
+              aria-label={
+                unreadMessages ? `Messages, ${unreadMessages} unread` : "Messages"
+              }
+              className="relative flex size-8 items-center justify-center rounded-sm border border-border text-muted-foreground hover:text-foreground"
+            >
+              <Bell className="size-4" aria-hidden />
+              {unreadMessages > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 font-mono text-[9px] font-bold text-destructive-foreground">
+                  {unreadMessages > 9 ? "9+" : unreadMessages}
+                </span>
+              )}
+            </Link>
+          </div>
         </div>
 
         <div className="flex items-center gap-5">

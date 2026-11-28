@@ -8,6 +8,7 @@ import ForgotPassword, { ResetPassword } from "../pages/auth/ForgotPassword/Forg
 import Login from "../pages/auth/Login/Login";
 import Home from "../pages/home/Home";
 import Incidents from "../pages/incidents/Incidents";
+import Messages from "../pages/messages/Messages";
 import ReportIncident from "../pages/incidents/ReportIncident";
 import Profile from "../pages/profile/Profile";
 import SubmitReport from "../pages/tasks/SubmitReport";
@@ -37,6 +38,7 @@ export default function Routers() {
           <Route path="/elections/new" element={<SubmitElectionReport />} />
           <Route path="/incidents" element={<Incidents />} />
           <Route path="/incidents/new" element={<ReportIncident />} />
+          <Route path="/messages" element={<Messages />} />
           <Route path="/profile" element={<Profile />} />
         </Route>
       </Route>

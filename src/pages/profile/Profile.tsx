@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
   CloudUpload,
@@ -30,7 +30,7 @@ import type { NotificationPreferences, OutboxItem, OutboxKind } from "../../lib/
 const PREFERENCES: { key: keyof NotificationPreferences; label: string }[] = [
   { key: "assignments", label: "Assignments & tasks" },
   { key: "incidents", label: "Incident alerts" },
-  { key: "campaign_messages", label: "Campaign messages" },
+  { key: "campaign_messages", label: "Campaign messages & broadcasts" },
 ];
 
 const KIND_LABEL: Record<OutboxKind, string> = {
@@ -61,9 +61,14 @@ export default function Profile() {
   const taskRate = tasksTotal ? Math.round((tasksCompleted / tasksTotal) * 100) : 0;
   const { reports } = agent.stats;
 
+  const queryClient = useQueryClient();
   const preferenceMutation = useMutation({
     mutationFn: service.updateNotificationPreferences,
-    onSuccess: (preferences) => updateAgent({ notificationPreferences: preferences }),
+    onSuccess: (preferences) => {
+      updateAgent({ notificationPreferences: preferences });
+      // The server filters the inbox by these; re-read it.
+      void queryClient.invalidateQueries({ queryKey: ["notices"] });
+    },
     onError: (error) => toast.error(errorMessage(error, "Couldn't save that preference.")),
   });
 

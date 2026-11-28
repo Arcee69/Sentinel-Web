@@ -64,7 +64,8 @@ normalised to `ApiError` in [`errors.ts`](src/services/errors.ts).
 
 | Screen | Calls |
 | --- | --- |
-| Home | `/auth/context`, `/campaigns/{c}/tasks`, `/campaigns/{c}/notifications`, `/staff-notifications/{n}/read` |
+| Home | `/auth/context`, `/campaigns/{c}/tasks`, unread messages + bell badge from the shared inbox queries |
+| Messages | `GET /campaigns/{c}/notifications` for every campaign the agent works (an inbox, not push: polled every 60s in the foreground, on app focus and on reconnect, from `AppLayout`; new arrivals raise a toast), `POST /staff-notifications/{n}/read` |
 | Tasks | `/campaigns/{c}/tasks`, `/tasks/{t}`, `/tasks/{t}/start`, `/tasks/{t}/complete` (with `expected_revision`) |
 | Task report | `POST /campaigns/{c}/field-reports` (`activity_type: task_note`), then `/media/uploads` |
 | Election | `/geography-versions/{g}/units?parent_id=` (polling unit picker, one level at a time from the agent's home unit), `POST /campaigns/{c}/field-reports` with `activity_type: election_report` (subject and figures lead the `narrative`; `operating_status`, `geographic_unit_id`, optional `task_id`), then `/media/uploads`; the list reads `GET /campaigns/{c}/field-reports` filtered to that activity |

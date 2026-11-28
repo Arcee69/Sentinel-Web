@@ -180,10 +180,16 @@ export interface ApiIncident {
   occurred_at: string;
 }
 
+/** An inbox entry from `GET /campaigns/{c}/notifications`. */
 export interface ApiNotification {
   id: string;
+  campaign_id: string;
+  incident_id: string | null;
+  campaign_broadcast_id: string | null;
+  assignment_id: string | null;
   title: string;
   body: string;
+  /** e.g. "campaign_broadcast". */
   kind: string;
   read_at: string | null;
   created_at: string;
@@ -368,6 +374,10 @@ export interface Incident {
 
 export interface Notice {
   id: string;
+  campaignId: string;
+  campaignName: string;
+  /** API code, e.g. "campaign_broadcast". */
+  kind: string;
   title: string;
   body: string;
   read: boolean;

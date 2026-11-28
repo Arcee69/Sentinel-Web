@@ -3,6 +3,7 @@ import BottomNav from "../components/BottomNav";
 import InstallPrompt from "../components/InstallPrompt";
 import StatusStrip from "../components/StatusStrip";
 import { useHeartbeat } from "../hooks/useHeartbeat";
+import { useNoticeAlerts } from "../hooks/useNoticeAlerts";
 import PhoneFrame from "./PhoneFrame";
 
 /**
@@ -11,6 +12,7 @@ import PhoneFrame from "./PhoneFrame";
  */
 export default function AppLayout() {
   useHeartbeat();
+  useNoticeAlerts();
 
   return (
     <PhoneFrame>

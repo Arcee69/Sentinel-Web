@@ -1,7 +1,7 @@
 import { API } from "./api";
 import apiInstance from "./instance";
 import { ApiError, toApiError } from "./errors";
-import { getAllPages, getList, getMethod, patchMethod, postMethod } from "./requests";
+import { getAllPages, getMethod, patchMethod, postMethod } from "./requests";
 import {
   CATEGORY_LABEL,
   COLLECTION_METHOD_CODE,
@@ -717,10 +717,22 @@ export async function fetchIncidents(campaignId: string): Promise<Incident[]> {
 /*                                Notifications                               */
 /* -------------------------------------------------------------------------- */
 
-export async function fetchNotices(campaignId: string): Promise<Notice[]> {
-  const res = await getList<ApiNotification>(API.campaign.notifications(campaignId));
-  return res.data.map((notice) => ({
+/**
+ * One campaign's inbox. The API has no push: messages only appear when this is
+ * fetched, so `useNotices` polls it. A broadcast lands here once the desk
+ * publishes it (creating one isn't enough).
+ */
+export async function fetchNotices(campaign: WorkspaceCampaign): Promise<Notice[]> {
+  const notices = await getAllPages<ApiNotification>(
+    API.campaign.notifications(campaign.id),
+    undefined,
+    4,
+  );
+  return notices.map((notice) => ({
     id: notice.id,
+    campaignId: notice.campaign_id ?? campaign.id,
+    campaignName: campaign.name,
+    kind: notice.kind,
     title: notice.title,
     body: notice.body,
     read: notice.read_at !== null,
